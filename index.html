@@ -209,16 +209,21 @@
 </main>
 
 <script>
-  // ─── EDIT THIS ONE LINE ───
-  const SERVER_ADDRESS = "wtfym.com";
-  // ──────────────────────────
+  // ─── CONFIG ───
+  // What friends type into Minecraft (SRV record makes the bare domain work):
+  const DISPLAY_ADDRESS = "wtfym.com";
+  // What the status APIs ping. Use the direct host — the bare domain's root
+  // record points at Cloudflare's proxy (for this website), which would make
+  // naive API checks report the server offline:
+  const QUERY_ADDRESS = "mc.wtfym.com";
+  // ──────────────
 
   const $ = (id) => document.getElementById(id);
-  $("addr-text").textContent = SERVER_ADDRESS;
+  $("addr-text").textContent = DISPLAY_ADDRESS;
 
   $("copy-btn").addEventListener("click", async () => {
     try {
-      await navigator.clipboard.writeText(SERVER_ADDRESS);
+      await navigator.clipboard.writeText(DISPLAY_ADDRESS);
       $("copy-btn").textContent = "copied";
       setTimeout(() => ($("copy-btn").textContent = "copy"), 1500);
     } catch { /* clipboard unavailable; address is visible anyway */ }
@@ -226,14 +231,35 @@
 
   async function refresh() {
     try {
-      const res = await fetch(`https://api.mcsrvstat.us/3/${SERVER_ADDRESS}`, { cache: "no-store" });
-      const data = await res.json();
+      const data = await queryStatus();
       render(data);
     } catch {
       renderError();
     }
     $("last-checked").textContent =
       "checked " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+
+  // Primary: mcsrvstat.us. Fallback: mcstatus.io (normalized to the same shape).
+  async function queryStatus() {
+    try {
+      const res = await fetch(`https://api.mcsrvstat.us/3/${QUERY_ADDRESS}`, { cache: "no-store" });
+      const data = await res.json();
+      if (data && typeof data.online === "boolean") return data;
+      throw new Error("bad payload");
+    } catch {
+      const res = await fetch(`https://api.mcstatus.io/v2/status/java/${QUERY_ADDRESS}`, { cache: "no-store" });
+      const d = await res.json();
+      return {
+        online: d.online,
+        version: d.version?.name_clean,
+        players: {
+          online: d.players?.online,
+          max: d.players?.max,
+          list: (d.players?.list || []).map((p) => ({ name: p.name_clean || p.name })),
+        },
+      };
+    }
   }
 
   function render(data) {
