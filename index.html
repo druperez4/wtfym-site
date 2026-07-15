@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>mc server status</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0b0e14;
+    --pane: #10141d;
+    --border: #2a3040;
+    --fg: #e8e3d3;
+    --dim: #6b7386;
+    --grass: #7cbd56;
+    --grass-dark: #4f8a33;
+    --dirt: #8b6244;
+    --red: #d2604f;
+    --statusbar: #1a2029;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 15px;
+    line-height: 1.6;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    /* faint scanline texture */
+    background-image: repeating-linear-gradient(
+      0deg, transparent, transparent 3px, rgba(255,255,255,0.012) 3px, rgba(255,255,255,0.012) 4px
+    );
+  }
+
+  .pane {
+    width: 100%;
+    max-width: 560px;
+    background: var(--pane);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.5);
+  }
+
+  /* ── title bar ── */
+  .titlebar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .titlebar .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--border); }
+  .titlebar .label {
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--dim);
+  }
+
+  /* ── main content ── */
+  .content { padding: 28px 26px 24px; }
+
+  h1 {
+    font-family: "Silkscreen", monospace;
+    font-weight: 700;
+    font-size: clamp(20px, 5vw, 26px);
+    letter-spacing: 0.5px;
+    color: var(--fg);
+    text-shadow: 3px 3px 0 rgba(124,189,86,0.18);
+    margin-bottom: 4px;
+  }
+
+  .address-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 14px 0 26px;
+    flex-wrap: wrap;
+  }
+  .address {
+    color: var(--dim);
+    font-size: 14px;
+  }
+  .address b { color: var(--fg); font-weight: 500; }
+  button.copy {
+    font-family: inherit;
+    font-size: 12px;
+    color: var(--grass);
+    background: none;
+    border: 1px solid var(--grass-dark);
+    border-radius: 4px;
+    padding: 3px 10px;
+    cursor: pointer;
+  }
+  button.copy:hover { background: rgba(124,189,86,0.1); }
+  button.copy:focus-visible { outline: 2px solid var(--grass); outline-offset: 2px; }
+
+  /* ── status line ── */
+  .statusline {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin-bottom: 20px;
+  }
+  .indicator {
+    width: 12px; height: 12px;
+    align-self: center;
+    background: var(--dim);
+    /* blocky, minecrafty: no radius */
+  }
+  .indicator.online { background: var(--grass); box-shadow: 0 0 10px rgba(124,189,86,0.55); }
+  .indicator.offline { background: var(--red); }
+  .status-text { font-weight: 600; font-size: 16px; }
+  .status-sub { color: var(--dim); font-size: 13px; }
+
+  /* ── player log ── */
+  .log { border-top: 1px dashed var(--border); padding-top: 16px; }
+  .log-title {
+    font-size: 11px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--dirt);
+    margin-bottom: 12px;
+  }
+  ul.players { list-style: none; }
+  ul.players li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 0;
+    font-size: 14px;
+  }
+  ul.players img {
+    width: 22px; height: 22px;
+    image-rendering: pixelated;
+    border: 1px solid var(--border);
+  }
+  ul.players li::before { content: ">"; color: var(--grass-dark); }
+  .empty { color: var(--dim); font-size: 14px; }
+  .empty .cursor {
+    display: inline-block;
+    width: 8px; height: 15px;
+    background: var(--dim);
+    vertical-align: text-bottom;
+    animation: blink 1.1s steps(1) infinite;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) {
+    .empty .cursor { animation: none; }
+  }
+
+  /* ── tmux-style status bar ── */
+  .statusbar {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    background: var(--statusbar);
+    border-top: 1px solid var(--border);
+    padding: 7px 14px;
+    font-size: 12px;
+    color: var(--dim);
+  }
+  .statusbar .session { color: var(--grass); }
+  .statusbar .right { text-align: right; }
+</style>
+</head>
+<body>
+
+<main class="pane">
+  <div class="titlebar" aria-hidden="true">
+    <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+    <span class="label">constantine — headless</span>
+  </div>
+
+  <div class="content">
+    <h1>DAN'S SERVER</h1>
+
+    <div class="address-row">
+      <span class="address">join at <b id="addr-text"></b></span>
+      <button class="copy" id="copy-btn" type="button">copy</button>
+    </div>
+
+    <div class="statusline">
+      <span class="indicator" id="indicator"></span>
+      <span class="status-text" id="status-text">pinging…</span>
+      <span class="status-sub" id="status-sub"></span>
+    </div>
+
+    <div class="log">
+      <div class="log-title">online now</div>
+      <div id="player-area">
+        <p class="empty">checking<span class="cursor"></span></p>
+      </div>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <span>[<span class="session">mc</span>] 0:server*</span>
+    <span class="right" id="last-checked">—</span>
+  </div>
+</main>
+
+<script>
+  // ─── EDIT THIS ONE LINE ───
+  const SERVER_ADDRESS = "wtfym.com";
+  // ──────────────────────────
+
+  const $ = (id) => document.getElementById(id);
+  $("addr-text").textContent = SERVER_ADDRESS;
+
+  $("copy-btn").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(SERVER_ADDRESS);
+      $("copy-btn").textContent = "copied";
+      setTimeout(() => ($("copy-btn").textContent = "copy"), 1500);
+    } catch { /* clipboard unavailable; address is visible anyway */ }
+  });
+
+  async function refresh() {
+    try {
+      const res = await fetch(`https://api.mcsrvstat.us/3/${SERVER_ADDRESS}`, { cache: "no-store" });
+      const data = await res.json();
+      render(data);
+    } catch {
+      renderError();
+    }
+    $("last-checked").textContent =
+      "checked " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+
+  function render(data) {
+    const ind = $("indicator");
+    const area = $("player-area");
+
+    if (!data.online) {
+      ind.className = "indicator offline";
+      $("status-text").textContent = "offline";
+      $("status-sub").textContent = "";
+      area.innerHTML = `<p class="empty">server unreachable — it may be restarting for an update</p>`;
+      return;
+    }
+
+    ind.className = "indicator online";
+    $("status-text").textContent = "online";
+    const count = data.players?.online ?? 0;
+    const max = data.players?.max ?? "?";
+    const version = data.version ? ` · ${data.version}` : "";
+    $("status-sub").textContent = `${count}/${max} players${version}`;
+
+    const list = data.players?.list;
+    if (count === 0) {
+      area.innerHTML = `<p class="empty">nobody on yet<span class="cursor"></span></p>`;
+    } else if (Array.isArray(list) && list.length > 0) {
+      area.innerHTML =
+        "<ul class='players'>" +
+        list.map((p) => {
+          const name = escapeHtml(p.name);
+          return `<li><img src="https://mc-heads.net/avatar/${encodeURIComponent(p.name)}/22" alt="" loading="lazy">${name}</li>`;
+        }).join("") +
+        "</ul>";
+    } else {
+      // server online with players but name list hidden/unavailable
+      area.innerHTML = `<p class="empty">${count} online (names hidden by server)</p>`;
+    }
+  }
+
+  function renderError() {
+    $("indicator").className = "indicator offline";
+    $("status-text").textContent = "status unavailable";
+    $("status-sub").textContent = "";
+    $("player-area").innerHTML = `<p class="empty">couldn't reach the status API — try a refresh</p>`;
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  refresh();
+  setInterval(refresh, 60_000);
+</script>
+</body>
+</html>
